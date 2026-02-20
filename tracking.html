@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Miles Logistics Tracker</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+body {font-family: Arial, sans-serif; background:#f4f4f9; margin:0; padding:20px;}
+.tracking-container {max-width:960px; margin:30px auto; background:#fff; padding:35px; border-radius:15px; box-shadow:0 10px 30px rgba(0,0,0,0.15);}
+h1 {text-align:center; color:#2c3e50; margin-bottom:8px;}
+h1 i {color:#e74c3c;}
+.tracking-input {text-align:center; margin:25px 0;}
+.tracking-input input {padding:15px; width:340px; border:2px solid #ddd; border-radius:10px; font-size:17px;}
+.tracking-input button {padding:15px 30px; background:#e74c3c; color:white; border:none; border-radius:10px; font-size:17px; cursor:pointer;}
+.tracking-input button:hover {background:#c0392b;}
+
+.progress-container {
+display:flex;
+justify-content:space-between;
+margin:50px 0;
+position:relative;
+}
+.progress-container::before {
+content:'';
+position:absolute;
+top:35px;
+left:10%;
+right:10%;
+height:6px;
+background:#e0e0e0;
+z-index:1;
+}
+.progress-step {
+flex:1;
+text-align:center;
+position:relative;
+z-index:2;
+}
+.progress-step .circle {
+width:70px;
+height:70px;
+border-radius:50%;
+background:#ccc;
+margin:0 auto 12px;
+display:flex;
+align-items:center;
+justify-content:center;
+transition:all 0.4s;
+border:4px solid #f0f0f0;
+}
+.progress-step.active .circle {
+background:#e74c3c;
+box-shadow:0 0 20px rgba(231,76,60,0.7);
+}
+.progress-step i {font-size:28px; color:white;}
+.progress-step span {
+display:block;
+margin-top:8px;
+font-weight:600;
+font-size:15px;
+color:#555;
+}
+.progress-step.active span {
+color:#e74c3c;
+font-weight:bold;
+}
+
+#map {height:520px; margin-top:30px; border:3px solid #ddd; border-radius:15px;}
+.tracking-info, .tracking-details {background:#f8f9fa; padding:22px; border-radius:12px; margin:18px 0;}
+.status-text {color:#e67e22; font-weight:bold; font-size:19px;}
+</style>
+</head>
+<body>
+
+<div class="tracking-container">
+<h1><i class="fas fa-truck"></i> Miles Logistics - Package Tracker</h1>
+
+<div class="tracking-input">
+<input type="text" id="tracking-id" placeholder="Enter tracking number" />
+<button onclick="trackOrder()">Track Package</button>
+</div>
+
+<div class="tracking-status" id="tracking-status" style="display:none;">
+<h2 style="text-align:center; color:#2c3e50;">Tracking Details</h2>
+
+<div class="tracking-info">
+<p><strong>Tracking Number:</strong> <span id="order-id" style="font-family:monospace; font-size:22px; color:#e74c3c;"></span></p>
+<p><strong>Current Status:</strong> <span id="order-status" class="status-text"></span></p>
+<p><strong>Estimated Delivery:</strong> <span id="delivery-date" style="font-weight:bold; color:#27ae60;"></span></p>
+</div>
+
+<div class="progress-container">
+<div class="progress-step" id="step-1">
+<div class="circle"><i class="fas fa-box"></i></div>
+<span>Order Placed</span>
+</div>
+<div class="progress-step" id="step-2">
+<div class="circle"><i class="fas fa-shipping-fast"></i></div>
+<span>Shipped</span>
+</div>
+<div class="progress-step" id="step-3">
+<div class="circle"><i class="fas fa-plane"></i></div>
+<span>On Hold (Customs)</span>
+</div>
+<div class="progress-step" id="step-4">
+<div class="circle"><i class="fas fa-truck"></i></div>
+<span>Out for Delivery</span>
+</div>
+<div class="progress-step" id="step-5">
+<div class="circle"><i class="fas fa-check-circle"></i></div>
+<span>Delivered</span>
+</div>
+</div>
+
+<div class="tracking-details">
+<h3>Recipient Information</h3>
+<p><strong>Recipient:</strong> <span id="recipient"></span></p>
+<p><strong>Delivery Address:</strong> <span id="shipping-address"></span></p>
+<p><strong>Courier:</strong> MILES LOGISTICS | Weight: 2.8kg | Type: Domestic Priority</p>
+</div>
+
+<div style="text-align:center; margin:20px 0; padding:12px; background:#fff3cd; border-radius:10px; color:#856404;">
+<strong>Route:</strong> Maine → New York → Denver → Riverton, Utah
+</div>
+
+<div id="map"></div>
+</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+
+const routePath = [
+[44.3148, -69.7795],   // Maine
+[40.7128, -74.0060],   // New York
+[39.7392, -104.9903],  // Denver
+[40.5219, -111.9391]   // Riverton, Utah
+];
+
+const trackingDatabase = {
+"EA147185623US": {
+status: "ORDER PLACED",
+deliveryDate: "31/03/2026",
+recipient: "Cleggkatherine0@gmail.com",
+address: "1559 West 12730 South, Riverton, Utah 84065, USA",
+lat: 40.5219,
+lng: -111.9391
+}
+};
+
+let map, routeLine;
+
+function trackOrder() {
+const input = document.getElementById('tracking-id');
+const id = input.value.trim().toUpperCase();
+const data = trackingDatabase[id];
+
+if (map) map.remove();
+
+if (!data) {
+alert("Incorrect tracking number!");
+document.getElementById('tracking-status').style.display = 'none';
+return;
+}
+
+document.getElementById('tracking-status').style.display = 'block';
+
+document.getElementById('order-id').innerText = id;
+document.getElementById('order-status').innerText = data.status;
+document.getElementById('delivery-date').innerText = data.deliveryDate;
+document.getElementById('recipient').innerText = data.recipient;
+document.getElementById('shipping-address').innerText = data.address;
+
+document.querySelectorAll('.progress-step').forEach(s => s.classList.remove('active'));
+document.getElementById('step-1').classList.add('active');
+
+map = L.map('map').setView([39.5, -98.35], 4);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+routeLine = L.polyline(routePath, {
+color: '#e74c3c',
+weight: 6,
+opacity: 0.9,
+dashArray: '20,15'
+}).addTo(map);
+
+L.marker(routePath[0]).addTo(map).bindPopup("Origin: Maine");
+L.marker(routePath[1]).addTo(map).bindPopup("Transit: New York");
+L.marker(routePath[2]).addTo(map).bindPopup("Transit: Denver");
+
+L.marker([data.lat, data.lng]).addTo(map)
+.bindPopup(`<b>${data.recipient}</b><br>${data.address}<br><br><strong>Status:</strong> ${data.status}`)
+.openPopup();
+
+map.fitBounds(routeLine.getBounds().pad(0.4));
+}
+
+document.getElementById('tracking-id').addEventListener('keypress', function(e) {
+if (e.key === 'Enter') {
+trackOrder();
+}
+});
+
+</script>
+</body>
+</html>
